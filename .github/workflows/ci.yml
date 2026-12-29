@@ -1,7 +1,8 @@
 name: ci
 
 # Runs the extension's own tests, then loads it into hooked's main branch, the way an install
-# does: a change in hooked that breaks this extension shows up here.
+# does: a change in hooked that breaks this extension shows up here. Some tests drive hooked's own
+# modules, so the test job checks hooked out too.
 on:
   push:
     branches: [main]
@@ -18,10 +19,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: hookedlabs/hooked
+          path: .hooked
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            .hooked/package-lock.json
+      - run: npm ci
+      - run: npm ci --ignore-scripts
+        working-directory: .hooked
       - run: npm test
+        env:
+          HOOKED_CHECKOUT: .hooked
 
   check:
     runs-on: ubuntu-latest

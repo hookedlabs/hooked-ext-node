@@ -1,84 +1,152 @@
-# hooked extension template
+# Node for hooked
 
-A starting point for a [hooked](https://github.com/hookedlabs/hooked) extension that lives in its
-own repository. hooked installs it from git and loads it with no restart.
+A [hooked](https://github.com/hookedlabs/hooked) extension. Install it from the Store tab of the
+Extensions page, or with Install from git and `https://github.com/hookedlabs/hooked-ext-node`.
 
-The template is a small working extension, Example. It has:
+The machine side of multi-machine: what lets a hooked **hub** (the `hub` extension, on another
+instance) reach this one, through an outbound tunnel (protocol: `hooked-ext-hub/README.md`), or,
+optionally, by calling this hooked directly over HTTPS (direct mode, below).
 
-- a page in the desktop app, drawn from a declarative view (`server/view.js`),
-- a setting (`settings.json`),
-- a tool for the sessions hooked drives (`tools.cjs`),
-- an action in the session menu (`extension.json`, `contributes.sessionMenu`),
-- background work that starts and stops with the extension (`server/index.js`).
+- **An extension, off by default** (Settings → Extensions → Node): `mise run hub-join` switches it
+  on. Off: no tunnel, 404 `extension_off`. The old `multiMachine` flag carries over like the hub's.
+- **No page.** `hub.json` is re-read on every settings change (core event `settings:changed`):
+  `hub-join` posts one once it wrote the file.
+- API: `GET /api/node/info` → `{ id, label, version, role, hub }` (`server/info.js`): `id` is the
+  lowercase hostname, `version` hooked's (package.json), `role` `'hub'` when this instance also runs
+  the hub extension, else `'node'`, `hub` the tunnel's state `{ url, status, lastContact }` (status
+  `connecting` / `connected` / `disconnected` / `refused`), null when no hub is configured.
 
-## Create your extension
+## Joining a hub
 
-1. Click **Use this template** on GitHub, and create the repository in `hookedlabs` (or anywhere).
-2. Clone it, then rename the extension:
+The normal path: create an enrollment code on the hub (its Machines page), then, in this machine's
+hooked checkout (the commands are hooked's, `scripts/hub/enroll.js`):
 
-   ```bash
-   node scripts/rename.mjs my-extension "My extension"
-   ```
-
-3. Run the tests:
-
-   ```bash
-   npm test
-   ```
-
-4. Load it into a real hooked. `HOOKED_CHECKOUT` is a clone of `hookedlabs/hooked` with its
-   dependencies installed (`npm ci`). The check uses temporary folders only:
-
-   ```bash
-   HOOKED_CHECKOUT=../hooked npm run check
-   ```
-
-5. Replace the notes with what your extension does.
-
-## Install it in hooked
-
-In hooked, open Settings, then Extensions, then Install from git. Type the repository URL. Add
-`#branch` to install another branch than `main`. hooked shows the commit it installed.
-
-While you develop, link the folder instead. hooked then reloads it on demand:
-
-```bash
-ln -s "$PWD" ~/.claude/hooked/extensions/my-extension
-curl -X POST localhost:4123/api/extensions/reload -H 'Content-Type: application/json' -d '{"id":"my-extension"}'
+```sh
+mise run hub-join https://hub.example --code ABCD-EFGH   # [--name <node-id>] [--label <text>] [--local-url <url>] [--allow launch,…] [--drive] [--force]
+mise run hub-status                                       # hub.json summary + live tunnel; exit 0 only when connected
+mise run hub-leave                                        # revoke on the hub, delete hub.json + hub-token, drop the tunnel
 ```
 
-The folder name must be the extension id.
+- `hub-join` calls `POST {hub}/api/hub/enroll` (`{ code, nodeId, label }`), writes the returned
+  token to `HOOKED_DIR/hub-token` and `HOOKED_DIR/hub.json` (both 0600, tmp + rename), with every
+  `allow` off. The node id defaults to the lowercase hostname. Same https rule as below. It refuses
+  to replace an enrollment with another hub unless `--force` (`hub-leave` first is cleaner).
+- It then switches the node extension on (and `multiMachineDrive` with `--drive`) through the running hooked (`GET` + `POST /api/settings`
+  with the full `featureFlags` object), which also makes the node read hub.json and connect, and
+  waits up to 20 s for the tunnel. hooked is found at `--local-url`, else `HOOKED_NODE_LOCAL_URL`,
+  else localhost / 127.0.0.1 / [::1] on `HOOKED_PORT` (4123). With auth on, set `HOOKED_TOKEN` (a
+  device token). If hooked is down or refuses, the flag goes into `settings.json` directly and the
+  script says to restart hooked (`mise run service-restart`).
+- `--allow launch,terminal,runCommand,bypassPermissions` turns those `allow` keys on in hub.json
+  (default: all off); `--drive` also turns `multiMachineDrive` on. The Che workspace image uses
+  both (`--allow launch --drive`, `deploy/container/entrypoint.sh`), and `HOOKED_HUB_CLUSTER_HTTP=1`
+  lets it reach the hub over plain http through a cluster Service name (`<svc>.<ns>.svc`), refused
+  otherwise (`lib/hubUrl.js: isClusterServiceHost`).
+- `hub-leave` calls `POST {hub}/api/hub/tunnel/leave` (best effort: an unreachable hub is only a
+  warning, revoke the machine on the hub then), deletes the files and posts an empty settings
+  patch so the running node disconnects. It leaves the node extension on (this instance may
+  be a hub too).
+- All three honour `HOOKED_DATA_DIR`. Code: hooked's `scripts/hub/enroll.js` (plain node, no Vite),
+  wrapped by `scripts/hub-*.mjs`, so a machine can join before this extension is installed (it is
+  switched on, then installed from the store). `lib/hubUrl.js` holds the rules `server/config.js`
+  applies to what they write, the same as hooked's `scripts/hub/hubUrl.js` and the hub's copy.
 
-## Files
+## hub.json
 
-| File | What it is |
-|---|---|
-| `extension.json` | The manifest: id, label, version, `api: 1`, page, contributions |
-| `api.js` | The routes, under `/api/<id>` |
-| `server/index.js` | The lifecycle: `start`, `stop`, `available` (all optional) |
-| `server/view.js` | The desktop page as a tree of nodes |
-| `settings.json` | The settings the extension adds to hooked's settings |
-| `tools.cjs` | Tools for the sessions hooked drives |
-| `lib/` | Pure logic, tested with `node --test` |
-| `test/` | Tests. hooked does not load this folder |
-| `scripts/check.mjs` | Loads the extension into a real hooked and calls its routes |
+Written by `hub-join`, or by hand. In `HOOKED_DIR` (`~/.claude/hooked`), mode 0600:
 
-The full contract is in hooked's [docs/extensions.md](https://github.com/hookedlabs/hooked/blob/main/docs/extensions.md).
+```json
+{
+  "nodeId": "laptop",
+  "hubUrl": "https://hub.example",
+  "tokenFile": "~/.config/hooked/hub-token",
+  "tunnel": true,
+  "allow": { "terminal": false, "runCommand": false, "launch": false, "bypassPermissions": false }
+}
+```
 
-## Rules
+- `token` (inline) or `tokenFile`: the `hkn_…` token the hub's `addNode()` handed out.
+- Environment overrides: `HOOKED_HUB_URL`, `HOOKED_NODE_ID`, `HOOKED_HUB_TOKEN_FILE`,
+  `HOOKED_NODE_MODE` (`tunnel` | `direct` | `off`), `HOOKED_NODE_LOCAL_URL` (this hooked's own URL,
+  default `http://localhost:$PORT`, or `localUrl` in the file).
+- No hub URL or mode `off`: the module stays idle, nothing connects. Mode `direct` (or
+  `"tunnel": false`) with a `hubTokenHash`: direct mode (below); without one, idle. A hub URL that is not https is refused (logged) unless its host is loopback.
+- `allow` opens the risky routes to the hub; all off by default. Every write (any method but
+  GET/HEAD) also needs this node's own `multiMachineDrive` flag. `launch` covers new sessions and
+  resuming one (`/api/launch` with `resumeId`); `bypassPermissions` covers a mode switch to that
+  mode and a launch or fork asking for it. A write to `/api/settings`, `/api/open-editor`,
+  `/api/open-ghostty` or `/api/pick-folder` is always refused (it acts on this machine itself).
+- The file is re-read on every settings change: a changed config reconnects.
+- The hub's port must not be on fetch's blocked-port list (4190 is one: ManageSieve); the node
+  then logs `cannot reach the hub: bad port`.
 
-- An extension imports only `node:` modules and its own files. hooked refuses any other import,
-  and it does not install dependencies. If you need a library, bundle it into a file of the
-  extension.
-- The extension runs inside hooked, with access to every session and to the disk. Keep background
-  work cheap, and make `stop()` undo what `start()` did.
-- The desktop page must be a declarative view (`desktop.view`). A native page needs code in the
-  desktop app, which an extension from git cannot bring.
-- Android does not draw declarative views yet: the page shows on the desktop and web apps only.
-- Keep the data of the extension in its own folder under `ctx.hookedDir`.
+## Direct mode (optional)
 
-## CI
+The hub calls this hooked's API instead of this node dialling a tunnel. The tunnel stays the default
+and the recommended mode (no inbound access, no TLS needed here); direct mode is for a node the hub
+can already reach over HTTPS (a server behind a TLS reverse proxy, for instance).
 
-`.github/workflows/ci.yml` runs the tests, then loads the extension into hooked's `main` branch.
-It also runs every Monday, so a change in hooked that breaks the extension shows up even when
-the extension does not change.
+```sh
+# auth must be on first: Settings → Access, create a device token, then auth "tokens" (or "login")
+HOOKED_TOKEN=<device token> mise run hub-join https://hub.example --code ABCD-EFGH --name srv --direct https://srv.example
+```
+
+- **Auth requirement.** The hub's token only means something if the API asks for credentials:
+  run with access control on and auth `tokens` or `login`, which you need anyway as soon as hooked
+  listens beyond loopback (`HOST=0.0.0.0` or a reverse proxy). `hub-join --direct` refuses while
+  `settings.json` says auth `off` (before spending the code).
+- `--direct <url>`: this node's URL **as the hub sees it**; https, or http on a loopback host only
+  (same rule as the hub's). `hub-join` generates the hub→node token (`hkh_…`), sends it to the hub
+  in the enroll request (`mode: 'direct', url, hubToken`) and keeps only its sha256 in `hub.json`
+  (`"mode": "direct"`, `"tunnel": false`, `"hubTokenHash"`, `"url"`). The `hkn_…` token it gets back
+  is still written to `hub-token`: `hub-leave` signs out with it as in tunnel mode.
+- **What the hub may do.** In direct mode the module registers the auth verifier `hub-direct`
+  (`server/direct.js`) instead of opening a tunnel. It turns the hub's token into a principal
+  `{ kind: 'hub', id: <hubUrl>, scopes: ['read', 'drive'], check }`; `guardDecision`
+  (`server/auth.js`) calls `check(method, pathname)` after authentication and refuses with what it
+  returns. `check` is `filter.js: checkRequest`, the same rules as a tunnel request: `/api/…` only,
+  never `/api/auth*` or `/api/hub/tunnel*`, `allow.*` for terminal / run-command / launch, and every
+  write needs **this node's** `multiMachineDrive` flag (read on each request). A write body naming
+  `bypassPermissions` is refused unless `allow.bypassPermissions` (`checkBody`, on a clone of the
+  request).
+- `GET /api/node/info` then reports `hub: { url, status: 'direct', mode: 'direct', lastContact }`
+  (`lastContact`: the hub's last call); `hub-status` prints it and exits 0.
+
+## Agent tools across machines (V2)
+
+`tools.cjs` (and the pi package `pi/`) serves the hub module's machine tools (`list_machines`,
+`machine_list_sessions`, `machine_get_session`, `machine_start_session`, `machine_reply`,
+`machine_interrupt`, `machine_stop`; table in `hooked-ext-hub/README.md`) to this node's sessions.
+
+- They call this hooked's `/api/node/upstream/…` (`server/upstream.js`), which forwards
+  `nodes` → `{hub}/api/hub/nodes` and `cross/<machine>/api/…` → `{hub}/api/hub/cross/<machine>/api/…`,
+  nothing else (404), with `Authorization: Bearer <node token>` and `X-Hooked-Node`. The token is read
+  from hub.json / hub-token by the server at each call; a session only holds hooked's internal
+  token, and the response never carries the node token (`set-cookie` and framing headers dropped).
+- The caller's launch key (`X-Hooked-Caller-Key`) is turned into its session id here and sent as
+  `X-Hooked-Caller` for the hub's journal; the key itself does not leave this machine.
+- The hub decides: its owner must grant this node "cross-node" on the Machines page (until then
+  every call answers 403), its `multiMachineDrive` must be on, then the target machine's own rules.
+- Only while `multiMachineDrive` is on **here**: the route answers 404 otherwise, and the tools are
+  not served (read from settings.json when a session starts). 503 while no hub is configured.
+- On an instance that is also the hub (hub module on), these tools yield to the hub module's.
+
+Code: `server/config.js` (hub.json + env), `server/tunnel.js` (the client), `server/filter.js`
+(what the hub may ask), `server/direct.js` (direct mode's verifier), `server/upstream.js` (agent
+tools to the hub), `server/backoff.js`, `server/index.js` (lifecycle).
+
+## Develop
+
+```bash
+npm ci
+HOOKED_CHECKOUT=../hooked npm test   # the tests (vitest)
+HOOKED_CHECKOUT=../hooked npm run check   # loads the extension into a real hooked
+```
+
+`HOOKED_CHECKOUT` is a clone of hookedlabs/hooked with its dependencies (`npm ci`): some tests
+drive hooked's own modules (its extension context, auth, settings), the way the extension runs.
+Both default to a folder next to this one.
+
+## Versions
+
+A release is a tag `vX.Y.Z` on `main`, with the same version in `extension.json`.

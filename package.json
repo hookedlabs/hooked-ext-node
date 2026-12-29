@@ -1,9 +1,12 @@
 {
-  "name": "hooked-extension-example",
+  "name": "hooked-ext-node",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/",
+    "test": "vitest run --config test/vitest.config.mjs",
     "check": "node scripts/check.mjs"
+  },
+  "devDependencies": {
+    "vitest": "^5.0.0"
   }
 }
