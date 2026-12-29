@@ -135,6 +135,8 @@ Code: `server/config.js` (hub.json + env), `server/tunnel.js` (the client), `ser
 (what the hub may ask), `server/direct.js` (direct mode's verifier), `server/upstream.js` (agent
 tools to the hub), `server/backoff.js`, `server/index.js` (lifecycle).
 
+Contributing: see [AGENTS.md](AGENTS.md).
+
 ## Develop
 
 ```bash
